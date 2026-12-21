@@ -49,7 +49,7 @@
 # speculation with `draft acceptance = ...` in `docker logs`.
 #
 # REQUIRES llama.cpp WITH ggml-org/llama.cpp#29761 ("Qwen4Exp: add MTP",
-# merged 2026-10-01). build.lock pins release b11881; ./build.sh --reproduce.
+# merged 2026-10-01). build.lock pins release b13560; ./build.sh --reproduce.
 #
 # Usage:
 #   ./run-qwen3.8-flash-next.sh                    # foreground (Ctrl-C to stop)
