@@ -1,5 +1,12 @@
 # Local agent/editor state
 .claude/
 
+# Python caches
+__pycache__/
+*.pyc
+
+# Runtime Harbor job logs
+logs/
+
 # build.lock IS committed -- it pins the base digest + llama.cpp commit for
 # `./build.sh --reproduce`.

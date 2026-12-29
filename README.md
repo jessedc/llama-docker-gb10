@@ -41,6 +41,7 @@ with `-DCMAKE_CUDA_ARCHITECTURES=121a`, then ship the binary on a slim
 | `run-qwen3.8-flash-next.sh` | Pinned runner for `unsloth/Qwen3.8-Flash-Next-GGUF` (default `UD-IQ4_XS`), with vision + MTP speculative decoding. |
 | `run-qwen4-35b-a3b.sh` | Pinned runner for `unsloth/Qwen4-35B-A3B-GGUF` (default `UD-Q8_K_XL`, Dynamic v3.5), with vision + built-in MTP speculative decoding. |
 | `run-laya.sh` | Pinned runner for the `ggml-org/Laya-GGUF` decision model (default `Q8_0`) on port 8081, serving `/v1/systemone`. Fits beside Qwen. |
+| `benchmarks/` | Apples-to-apples ports of `../vllm/benchmarks` (Terminal-Bench 2.1, ToolBench, agent concurrency sweep). |
 | `build.lock`  | Generated pins for `./build.sh --reproduce`. |
 
 ## Build
@@ -103,9 +104,9 @@ QUANT=UD-Q5_K_XL ./run-gemma4-12b.sh   # override the quant
 DETACH=1 ./run-zeta-2.sh               # background server, restarts on boot
 ./run-deepseek-v4-flash.sh             # unsloth/DeepSeek-V4-Flash-0731-GGUF (UD-IQ2_M)
 ./run-qwen3.8-flash-next.sh            # unsloth/Qwen3.8-Flash-Next-GGUF (UD-IQ4_XS)
-./run-muse-glimmer.sh                  # unsloth/Muse-Glimmer-30B-GGUF (UD-Q6_K_XL)
 ./run-qwen4-35b-a3b.sh                 # unsloth/Qwen4-35B-A3B-GGUF (UD-Q8_K_XL, Dynamic v3.5)
 QUANT=UD-Q4_K_XL ./run-qwen4-35b-a3b.sh # same runner, faster/smaller 34.1 GiB UD-Q4_K_XL quant
+./run-muse-glimmer.sh                  # unsloth/Muse-Glimmer-30B-GGUF (UD-Q6_K_XL)
 ./run-laya.sh                          # ggml-org/Laya-GGUF (Q8_0) decision model, port 8081
 ```
 
@@ -481,7 +482,6 @@ DETACH=1 ./run-qwen3.8-flash-next.sh           # background server, restarts on 
 > the other runners. The one measured exception is Laya (below), which is small
 > enough to run beside it.
 
-#### Laya — decision model (`/v1/systemone`), runs beside Qwen
 #### Qwen4-35B-A3B — 35B-A3B MoE + vision + built-in MTP speculative decoding
 
 `run-qwen4-35b-a3b.sh` serves Qwen4-35B-A3B (35B total / 3B active MoE + 20B
@@ -609,6 +609,7 @@ REASONING=off ./run-qwen4-35b-a3b.sh         # non-thinking mode (instruct sampl
 ENGRAM=Q8_0 QUANT=UD-Q4_K_XL ./run-qwen4-35b-a3b.sh  # mix-and-match engram via --ple
 ```
 
+#### Laya — decision model (`/v1/systemone`), runs beside Qwen
 
 [Laya](https://huggingface.co/blog/ggml-org/decision-models-in-llamacpp) is a
 421M ModernBERT-large **decision model**. It doesn't generate text. It answers
