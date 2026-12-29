@@ -46,7 +46,7 @@ with `-DCMAKE_CUDA_ARCHITECTURES=121a`, then ship the binary on a slim
 
 ```bash
 ./build.sh                 # latest llama.cpp master HEAD
-./build.sh --ref b13560    # a specific tag/branch/commit (current pin; or a 40-char SHA)
+./build.sh --ref b13792    # a specific tag/branch/commit (current pin; or a 40-char SHA)
 ./build.sh --reproduce     # rebuild exactly what build.lock records
 ./build.sh --no-ui         # skip the embedded Web UI (no build-time HF fetch)
 ```
@@ -225,7 +225,7 @@ accounted for — `UD-IQ2_M` is the honest ceiling with DSpark on.
 
 Requires a llama.cpp build **≥ b10269**: b10228 added DeepSeek-V4 DSpark, but
 b10259–b10268 advertise `draft-dspark` and then abort while loading the drafter.
-Measured on b10375; the current `build.lock` pin (b13560) is clear of that window too.
+Measured on b10375; the current `build.lock` pin (b13792) is clear of that window too.
 
 > **Memory**: weights + drafter are ~95 GiB of the shared 121 GiB. Nothing else
 > substantial can be resident — stop any other GPU-heavy containers first
@@ -330,7 +330,7 @@ head and encoder by URL (that path is untested).
 
 **Needs llama.cpp with
 [ggml-org/llama.cpp#29761](https://github.com/ggml-org/llama.cpp/pull/29761)**
-("Qwen4Exp: add MTP", merged 2026-10-01). `build.lock` pins release `b13560`.
+("Qwen4Exp: add MTP", merged 2026-10-01). `build.lock` pins release `b13792`.
 The earlier PR #28243 build this runner started on was closed unmerged.
 
 **The MTP head** is the model's own multi-token-prediction layer. It must be a
@@ -565,12 +565,14 @@ but all models stay under one directory.
 
 ## Notes
 
-- **Current pin**: release tag **`b13560`** (`336d4593b`, 2026-12-21 UTC).
-  Smoke-tested with Qwen3.8-Flash-Next: it loads with vision and MTP and
-  generates text (59 t/s greedy over 300 tokens, 89% of drafts accepted). Image
-  input, tool calling, Laya and the other runners have not been verified on it.
+- **Current pin**: release tag **`b13792`** (`4ce0974e7`, 2026-12-29 UTC).
+  Verified with `Qwen4-35B-A3B` (`UD-Q8_K_XL`, vision, built-in MTP, DFlash2,
+  tool calling, 1M context, and `Laya` coexistence on port 8081). The other
+  runners have not been re-verified on it.
 - **Previous pins**, still tagged locally for rollback
-  (`IMAGE=llama-spark:<tag> ./run-….sh`): `fa3645fe` (release `b11881`, where
+  (`IMAGE=llama-spark:<tag> ./run-….sh`): `336d4593` (release `b13560`,
+  smoke-tested with Qwen3.8-Flash-Next at 59 t/s greedy / 89% draft acceptance),
+  `fa3645fe` (release `b11881`, where
   Qwen3.8-Flash-Next and Laya were verified), `ceefd16d` (release `b11696`),
   `d1a92352` (head of the closed,
   unmerged PR #28243; the only build that loads the `shared-` MTP heads) and
