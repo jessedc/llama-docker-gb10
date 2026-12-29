@@ -39,6 +39,7 @@ with `-DCMAKE_CUDA_ARCHITECTURES=121a`, then ship the binary on a slim
 | `run-deepseek-v4-flash.sh` | Pinned runner for `unsloth/DeepSeek-V4-Flash-0731-GGUF` (default `UD-IQ2_M`), with DSpark speculative decoding. |
 | `run-muse-glimmer.sh` | Pinned runner for `unsloth/Muse-Glimmer-30B-GGUF` (default `UD-Q6_K_XL`), with vision + DFlash speculative decoding. |
 | `run-qwen3.8-flash-next.sh` | Pinned runner for `unsloth/Qwen3.8-Flash-Next-GGUF` (default `UD-IQ4_XS`), with vision + MTP speculative decoding. |
+| `run-qwen4-35b-a3b.sh` | Pinned runner for `unsloth/Qwen4-35B-A3B-GGUF` (default `UD-Q8_K_XL`, Dynamic v3.5), with vision + built-in MTP speculative decoding. |
 | `run-laya.sh` | Pinned runner for the `ggml-org/Laya-GGUF` decision model (default `Q8_0`) on port 8081, serving `/v1/systemone`. Fits beside Qwen. |
 | `build.lock`  | Generated pins for `./build.sh --reproduce`. |
 
@@ -103,6 +104,8 @@ DETACH=1 ./run-zeta-2.sh               # background server, restarts on boot
 ./run-deepseek-v4-flash.sh             # unsloth/DeepSeek-V4-Flash-0731-GGUF (UD-IQ2_M)
 ./run-qwen3.8-flash-next.sh            # unsloth/Qwen3.8-Flash-Next-GGUF (UD-IQ4_XS)
 ./run-muse-glimmer.sh                  # unsloth/Muse-Glimmer-30B-GGUF (UD-Q6_K_XL)
+./run-qwen4-35b-a3b.sh                 # unsloth/Qwen4-35B-A3B-GGUF (UD-Q8_K_XL, Dynamic v3.5)
+QUANT=UD-Q4_K_XL ./run-qwen4-35b-a3b.sh # same runner, faster/smaller 34.1 GiB UD-Q4_K_XL quant
 ./run-laya.sh                          # ggml-org/Laya-GGUF (Q8_0) decision model, port 8081
 ```
 
@@ -479,6 +482,133 @@ DETACH=1 ./run-qwen3.8-flash-next.sh           # background server, restarts on 
 > enough to run beside it.
 
 #### Laya — decision model (`/v1/systemone`), runs beside Qwen
+#### Qwen4-35B-A3B — 35B-A3B MoE + vision + built-in MTP speculative decoding
+
+`run-qwen4-35b-a3b.sh` serves Qwen4-35B-A3B (35B total / 3B active MoE + 20B
+n-gram engram, 40 layers = 10 × [3 Gated DeltaNet + 1 Qwen Sparse Attention],
+256 routed + 1 shared experts with 8 routed per token, 1,048,576 native
+context, hybrid thinking, multimodal) using Unsloth's **Dynamic v3.5**
+(2026-12-28) GGUF release:
+
+| Part | File | Size | Notes |
+|------|------|------|-------|
+| Target model (default) | `UD-Q8_K_XL/…-UD-Q8_K_XL-*.gguf` (2 shards, Dynamic v3.5) | 59.06 GiB | 38.79 GiB core + built-in BF16 MTP head on GPU; 20.27 GiB `Q8_0` engram (`per_layer_token_embd`, shard 2) mmapped lazily on CPU |
+| Target model (`QUANT=UD-Q4_K_XL`) | `UD-Q4_K_XL/…-UD-Q4_K_XL-*.gguf` (2 shards, Dynamic v3.5) | 34.10 GiB | 23.37 GiB core + built-in MTP head on GPU; 10.73 GiB `IQ4_NL` engram (`per_layer_token_embd`, shard 2) mmapped lazily on CPU |
+| Vision encoder | `mmproj-BF16.gguf` | 0.84 GiB | `MMPROJ=0` opts out |
+| DFlash2 drafter (optional) | `MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf` | 0.40 GiB | RadixArk DFlash2; used only with `SPEC=dflash2` |
+
+```bash
+# Default (UD-Q8_K_XL, ~60 GiB total)
+hf download unsloth/Qwen4-35B-A3B-GGUF --include "UD-Q8_K_XL/*" \
+  --include "mmproj-BF16.gguf"
+
+# Smaller / faster (UD-Q4_K_XL, ~35 GiB total)
+hf download unsloth/Qwen4-35B-A3B-GGUF --include "UD-Q4_K_XL/*" \
+  --include "mmproj-BF16.gguf"
+```
+
+This pre-stages the chosen quant into `$HF_HOME/hub`, and the script serves it
+in place with `-m` (and explicit `--alias Qwen4-35B-A3B`).
+
+**Why `UD-Q8_K_XL` (Dynamic v3.5).** Unsloth updated 11 quants to Dynamic v3.5
+on 2026-12-28 (`UD-Q6_K_XL`, `UD-Q5_K_*`, and `UD-IQ4_XS` stayed on the Dec 7
+build). Among the UD3.5 quants, `UD-Q8_K_XL` recovers 98.45% of BF16 (mean KLD
+0.0055), bundles the `Q8_0` engram (RMSE 0.0053 vs BF16), and embeds a BF16 MTP
+head, while leaving ~57 GiB of host RAM available at 2 × 512k slots. For faster
+decode on GB10 bandwidth, `QUANT=UD-Q6_K` (47.45 GiB, `Q8_0` engram, 97.53%
+recovery) and `QUANT=UD-Q4_K_XL` (34.10 GiB, `IQ4_NL` engram, 97.08% recovery)
+are also UD3.5 quants.
+
+**Speculative decoding (built-in MTP vs DFlash2).** Unlike Qwen3.8-Flash-Next,
+every Qwen4 GGUF embeds the updated Dec 8 MTP head directly inside shard 1, so
+`SPEC=mtp` requires no `-md` flag or separate download. Measured on the Spark
+(image `4ce0974e` / `b13792`, `UD-Q8_K_XL`, 2 × 262k slots, `q8_0` KV, `-fa on`,
+`mmproj-BF16`; *greedy* = temp 0, thinking off, 400 tokens; *think* = temp 1.0,
+default `high` effort, 600 tokens, mean of 3 seeds):
+
+| Config | Greedy | Think | GPU at boot |
+|--------|--------|-------|-------------|
+| `SPEC=0` | 35.0 t/s | 34.9 t/s | 47,167 MiB |
+| `SPEC=mtp`, `DRAFT_MAX=1` | 42.8 t/s (1.22×) | 39.2 t/s (1.12×) | 50,157 MiB |
+| **`SPEC=mtp`, `DRAFT_MAX=2` (default)** | **43.0 t/s (1.23×)** | **42.4 t/s (1.21×)** | **50,160 MiB** |
+| `SPEC=mtp`, `DRAFT_MAX=3` | 42.7 t/s (1.22×) | 36.4 t/s (1.04×) | 50,164 MiB |
+| `SPEC=mtp`, `DRAFT_MAX=4` | 49.5 t/s (1.41×) | 34.7 t/s (0.99×) | 50,167 MiB |
+| `SPEC=dflash2`, `DRAFT_MAX=3` | 40.4 t/s (1.15×) | 37.6 t/s (1.08×) | 47,686 MiB |
+| `SPEC=dflash2`, `DRAFT_MAX=5` | 41.3 t/s (1.18×) | 35.3 t/s (1.01×) | 47,693 MiB |
+| `SPEC=dflash2`, `DRAFT_MAX=7` | 33.1 t/s (0.95×) | 33.4 t/s (0.96×) | 47,700 MiB |
+
+Built-in MTP at `DRAFT_MAX=2` wins on sampled thinking and overall (54% draft
+acceptance / 2.08 mean accepted length; 66% pos 0, 42% pos 1), beating DFlash2
+without an extra download. `--act-type bf16` was also tested (45.4 t/s greedy /
+38.8 t/s think, 2.02 mean accepted length) and left off because it slows
+thinking.
+
+**Context, memory, prefill & concurrency.** Only 10 of 40 layers are sparse
+attention (the other 30 are Gated DeltaNet linear attention with fixed state),
+so long context is cheap. Measured at `UD-Q8_K_XL` + `mmproj-BF16` + built-in
+MTP (`q8_0` KV, `-fa on`):
+
+| Layout | Per-slot ctx | GPU (`nvidia-smi`) | Host RAM available |
+|--------|--------------|--------------------|--------------------|
+| `PARALLEL=1 CTX=262144` | 262k | ~45 GiB | 74.5 GiB |
+| `PARALLEL=2 CTX=524288` | 262k | 50,160 MiB | 69.0 GiB |
+| **`PARALLEL=2 CTX=1048576` (default)** | **512k** | **59,981 MiB** | **57.0 GiB** |
+| `PARALLEL=2 CTX=2097152` | 1M | 79,622 MiB | 37.0 GiB |
+
+At the `2 × 512k` default, load takes ~8 s warm in page cache, prefill measures
+**1,856 t/s** at 22.5k tokens and **1,694 t/s** at 67.9k tokens, and 2-stream
+concurrency reaches **67.6 t/s aggregate** (35.5–36.6 t/s per stream; on
+`benchmarks/agent_sweep.py` with a 15.1k main + 5.4k subagent prompt, overlap
+aggregate is **69.7–70.0 t/s**). Even `2 × 1M` runs at the same single-stream
+decode speed (42.8 t/s greedy / 41.8 t/s think). Running `run-laya.sh` beside
+it on port 8081 adds 1.2 GiB GPU and leaves ~52 GiB host RAM available.
+
+**ToolBench (`benchmarks/toolbench.py`, 5 tasks × 3 trials = 15 runs)** vs.
+saved `../vllm/benchmarks` baselines:
+
+| Model / Runtime | Final Acc | Tool Sel | Bad JSON | e2e tok/s | Mean Wall | TTFT1 | Out Tokens |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **`Qwen4-35B-A3B` (`UD-Q8_K_XL`, MTP, llama.cpp)** | **15/15 (100%)** | **100%** | **0/36** | **45.4** | **3.4s** | **0.22s** | **2,325** |
+| `Qwen3.6-27B-NVFP4` (MTP, vLLM) | 15/15 (100%) | 100% | 0/36 | 21.6 | 20.4s | 8.84s | 6,628 |
+| `PrismaSCOUT-27B-NVFP4` (DFlash n=5, vLLM) | 15/15 (100%) | 100% | 0/36 | 31.6 | 13.1s | 5.59s | 6,198 |
+| `PrismaSCOUT-27B-NVFP4` (DFlash n=10, vLLM) | 14/15 (93%) | 100% | 0/36 | 34.4 | 10.2s | 4.18s | 5,249 |
+
+**Terminal-Bench 2.1 (`benchmarks/terminalbench.py`, Spark 10-task suite, `c=2`, `terminus-2`)**
+vs. saved `../vllm/benchmarks` baselines:
+
+| Model / Runtime | Pass Rate | API tok/s | Server Decode | Wall tok/s | Out Tokens | Wall Time |
+|---|---:|---:|---:|---:|---:|---:|
+| **`Qwen4-35B-A3B` (`UD-Q8_K_XL`, MTP, llama.cpp)** | **7/10 (70%)** | **35.2** | **35.8** | **52.6** | **207,994** | **65.8m** |
+| `meta-models/Muse-Glimmer-1.5-30B-NVFP4` (DFlash2, vLLM) | 7/10 (70%) | 32.1 | 36.2 | 44.6 | 108,900 | 40.7m |
+| `thinkingmachines/Inkling-2-Mini` (vLLM) | 5/10 (50%) | 25.3 | 27.0 | 33.4 | 96,689 | 48.3m |
+
+Qwen4 passed **3/3 hard tasks** (`cancel-async-tasks`, `configure-git-webserver`,
+`fix-code-vulnerability` — neither vLLM baseline passed the first two) and had
+zero clean failures: all 3 misses (`db-wal-recovery`, `openssl-selfsigned-cert`,
+`regex-log`) were `AgentTimeoutError` at the 900 s per-task cap after generating
+26k–32k `high`-effort reasoning tokens.
+
+**Reasoning & features.** Qwen4 supports `reasoning_effort` `xhigh`, `high`
+(template default), `low`, and `off`, with `preserve_thinking=true` by default.
+Per request, pass top-level `"reasoning_effort": "low"|"high"|"xhigh"|"off"|"none"`,
+or `"chat_template_kwargs": {"enable_thinking": false}` to disable thinking.
+Sending `"chat_template_kwargs": {"reasoning_effort": "off"}` without
+`"enable_thinking": false` returns HTTP 500 (`Conflicting thinking settings`).
+Vision (`mmproj-BF16.gguf`) and OpenAI tool calling are verified with MTP
+active. Prometheus `/metrics` is enabled by default (`METRICS=1`) so
+`benchmarks/terminalbench.py` captures server-side `llamacpp:*` decode rates.
+
+```bash
+./run-qwen4-35b-a3b.sh                       # UD-Q8_K_XL + vision + MTP, 2 x 512k slots
+DETACH=1 ./run-qwen4-35b-a3b.sh              # background server, restarts on boot
+CTX=2097152 ./run-qwen4-35b-a3b.sh           # 2 x 1M full native context (79.6 GiB GPU)
+QUANT=UD-Q6_K ./run-qwen4-35b-a3b.sh         # 47.45 GiB UD3.5 quant (faster decode)
+QUANT=UD-Q4_K_XL ./run-qwen4-35b-a3b.sh      # 34.10 GiB UD3.5 quant (fastest decode)
+SPEC=dflash2 DRAFT_MAX=3 ./run-qwen4-35b-a3b.sh  # RadixArk DFlash2 drafter
+REASONING=off ./run-qwen4-35b-a3b.sh         # non-thinking mode (instruct sampling)
+ENGRAM=Q8_0 QUANT=UD-Q4_K_XL ./run-qwen4-35b-a3b.sh  # mix-and-match engram via --ple
+```
+
 
 [Laya](https://huggingface.co/blog/ggml-org/decision-models-in-llamacpp) is a
 421M ModernBERT-large **decision model**. It doesn't generate text. It answers
